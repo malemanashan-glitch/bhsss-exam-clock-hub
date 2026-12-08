@@ -1,5 +1,8 @@
 # Roadmap
 
+- [x] Page-batched PDF engine, universal percentage progress and compact staff download rings
+- [x] Verify PDF downloads and run regression tests
+
 - [x] Move app, database (roster, 106 students with PINs, 9 papers, class tests, bot history) and 106 photos into this project
 - [x] Staff passwords and Telegram bot token saved
 - [x] Student portal liquid-glass polish (choices untouched)

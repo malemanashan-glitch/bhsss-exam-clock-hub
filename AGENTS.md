@@ -50,5 +50,6 @@ use the editor.
 - One device = one student: the browser stores `bh_bound_student_id`; `loginStudent` refuses another ID unless that owner's `device_binding_reset_at` (IT Admin "Clear Device Binding") is newer than the binding — so shared phones are blocked server-side.
 - Teacher marks round filter (`marksColumnsForRound`) keeps only the chosen round's Director exam columns for table, totals and Excel alike.
 - Exam PDFs for staff come from `staffPaperPdf` (Director: any bank; teacher: own banks) rendered by `PaperPdfButton` through `downloadPaperPdf`, with no answers.
+- All browser PDF exports use `downloadPaperPdf` with live progress; it measures cloned blocks into A4 page batches, renders at bounded page size, and releases each canvas to limit mobile memory usage.
 - Student-portal "liquid glass" styling is scoped to `body.student-portal .glass/.tile` and header utilities; the A/B/C/D choice buttons must never be restyled. No AI explanations or curriculum-unit tagging may be added to questions.
 - Data restored from the old project's CSV exports and photo zips; never drop, truncate or overwrite live tables or `student-photos` objects.

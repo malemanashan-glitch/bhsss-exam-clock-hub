@@ -16,16 +16,17 @@ export function ResultDownloads({ student, pin, round, subjects, scores, total, 
   const review = useServerFn(studentReview);
   const [job, setJob] = useState<Job | null>(null);
   const [busy, setBusy] = useState(""); const [err, setErr] = useState("");
+  const [progress, setProgress] = useState({ status: "", percent: 0 });
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!job || !ref.current) return;
     const file = job.kind === "card" ? `Scorecard-${student.id}-Round${round}.pdf` : `${job.name}-${student.id}-Round${round}.pdf`;
-    downloadPaperPdf(ref.current, file).catch(() => setErr("Could not create the PDF. Try again.")).finally(() => { setJob(null); setBusy(""); });
+    downloadPaperPdf(ref.current, file, (status, percent) => setProgress({ status, percent })).catch(() => setErr("Could not create the PDF. Try again.")).finally(() => { setJob(null); setBusy(""); });
   }, [job]);
 
   const getReview = async (subject?: string) => {
-    if (busy) return; setErr(""); setBusy(subject ?? "all");
+    if (busy) return; setErr(""); setProgress({ status: "Loading marked papers (0%)…", percent: 0 }); setBusy(subject ?? "all");
     try {
       const r = await review({ data: { name: student.name, id: student.id, token: student.sessionToken ?? "", round, pin } });
       const papers = subject ? r.papers.filter((p) => p.subject === subject) : r.papers;
@@ -37,11 +38,15 @@ export function ResultDownloads({ student, pin, round, subjects, scores, total, 
   return (
     <div className="mt-5 border-t border-border pt-4">
       <div className="flex flex-wrap gap-2">
-        <Btn disabled={!!busy} onClick={() => { setErr(""); setBusy("card"); setJob({ kind: "card" }); }}><Download className="h-4 w-4" />{busy === "card" ? "Preparing…" : "Download scorecard"}</Btn>
-        {subjects.length > 1 && <Btn variant="ghost" disabled={!!busy} onClick={() => getReview()}><FileText className="h-4 w-4" />{busy === "all" ? "Preparing…" : "Download all papers"}</Btn>}
+        <Btn disabled={!!busy} onClick={() => { setErr(""); setProgress({ status: "Preparing document (0%)…", percent: 0 }); setBusy("card"); setJob({ kind: "card" }); }}><Download className="h-4 w-4" />{busy === "card" ? `Preparing ${progress.percent}%` : "Download scorecard"}</Btn>
+        {subjects.length > 1 && <Btn variant="ghost" disabled={!!busy} onClick={() => getReview()}><FileText className="h-4 w-4" />{busy === "all" ? `Preparing ${progress.percent}%` : "Download all papers"}</Btn>}
       </div>
       {!!subjects.length && <div className="mt-3 flex flex-wrap gap-2">
-        {subjects.map((s) => <Btn key={s} variant="ghost" className="py-1 text-sm" disabled={!!busy} onClick={() => getReview(s)}><FileText className="h-4 w-4" />{busy === s ? "Preparing…" : `${s} paper`}</Btn>)}
+        {subjects.map((s) => <Btn key={s} variant="ghost" className="py-1 text-sm" disabled={!!busy} onClick={() => getReview(s)}><FileText className="h-4 w-4" />{busy === s ? `Preparing ${progress.percent}%` : `${s} paper`}</Btn>)}
+      </div>}
+      {busy && <div className="mt-3 space-y-1">
+        <p role="status" className="text-xs text-muted-foreground">{progress.status}</p>
+        <div role="progressbar" aria-label="PDF generation" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} className="h-1.5 overflow-hidden rounded-full bg-secondary"><div className="h-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${progress.percent}%` }} /></div>
       </div>}
       {err && <p role="alert" className="mt-2 text-sm text-destructive">{err}</p>}
 

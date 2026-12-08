@@ -58,12 +58,18 @@ function QuizReview({ student, quizId, onClose }: { student: PublicStudent; quiz
   const current = data?.paper[index];
   const printRef = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<"idle" | "making" | "error">("idle");
+  const [progress, setProgress] = useState({ status: "", percent: 0 });
   const makePdf = async () => {
     if (!data || pdf === "making") return;
     setPdf("making");
+    setProgress({ status: "Preparing document (0%)…", percent: 0 });
     // Render the printable copy first, then capture it.
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    try { if (printRef.current) await downloadPaperPdf(printRef.current, `${data.title.replace(/[^\w\- ]+/g, "").trim() || "test"} - ${data.studentCode}.pdf`); setPdf("idle"); }
+    try {
+      if (!printRef.current) throw new Error("Printable paper is unavailable.");
+      await downloadPaperPdf(printRef.current, `${data.title.replace(/[^\w\- ]+/g, "").trim() || "test"} - ${data.studentCode}.pdf`, (status, percent) => setProgress({ status, percent }));
+      setPdf("idle");
+    }
     catch { setPdf("error"); }
   };
   const isCorrect = (id: string) => data?.answers[id] !== undefined && data?.answers[id] === data?.correct[id];
@@ -77,13 +83,14 @@ function QuizReview({ student, quizId, onClose }: { student: PublicStudent; quiz
         <div className="flex items-center justify-between gap-2">
           <h2 className="break-words text-lg font-bold">{data?.title ?? "Quiz results"}</h2>
           <div className="flex shrink-0 gap-2">
-            {data && <Btn variant="accent" disabled={pdf === "making"} onClick={() => void makePdf()}>{pdf === "making" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}Download Exam PDF</Btn>}
+            {data && <Btn variant="accent" disabled={pdf === "making"} onClick={() => void makePdf()}>{pdf === "making" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}{pdf === "making" ? `Preparing ${progress.percent}%` : "Download Exam PDF"}</Btn>}
             <Btn variant="ghost" onClick={onClose}><X className="h-4 w-4" />Close</Btn>
           </div>
         </div>
         {error && <p className="text-sm text-destructive">{error instanceof Error ? error.message : "Could not load the results."}</p>}
         {!data && !error && <p className="text-muted-foreground">Loading…</p>}
         {pdf === "error" && <p role="alert" className="text-sm text-destructive">Could not make the PDF. Please try again.</p>}
+        {pdf === "making" && <p role="status" className="text-xs text-muted-foreground">{progress.status}</p>}
         {data && <>
           <div className="glass p-5 text-center">
             <p className="text-4xl font-bold text-primary">{data.score} / {data.total}</p>
