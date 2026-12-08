@@ -53,3 +53,4 @@ use the editor.
 - All browser PDF exports use `downloadPaperPdf` with live progress; it measures cloned blocks into A4 page batches, renders at bounded page size, and releases each canvas to limit mobile memory usage.
 - Student-portal "liquid glass" styling is scoped to `body.student-portal .glass/.tile` and header utilities; the A/B/C/D choice buttons must never be restyled. No AI explanations or curriculum-unit tagging may be added to questions.
 - Data restored from the old project's CSV exports and photo zips; never drop, truncate or overwrite live tables or `student-photos` objects.
+- Shell marks staff routes with `data-staff-portal`; CSS hides the deployment badge through that marker, so direct loads and navigation keep home visibility without stale body classes.

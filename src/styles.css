@@ -4,7 +4,8 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* The deployment badge must not open another tab during a student's timed exam or class quiz. */
+/* Keep the deployment badge off staff/student portals, without hiding it on home. */
+body:has([data-staff-portal="true"]) #lovable-badge,
 body.exam-active #lovable-badge,
 body.student-portal #lovable-badge {
   display: none !important;

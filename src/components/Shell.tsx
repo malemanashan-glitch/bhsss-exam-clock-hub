@@ -170,12 +170,14 @@ export function OfflineNotice() {
 }
 
 export function Shell({ children, title, subtitle, help = false }: { children: ReactNode; title: string; subtitle: string; help?: boolean }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const staffPortal = ["/it-admin", "/director", "/teacher"].some((path) => pathname === path || pathname.startsWith(`${path}/`));
   const { data } = usePublicState();
   const live = !!data?.examLive;
   const published = !!data?.resultsPublished;
   const shownRoles = visibleRoles(roles, data?.hiddenStaffRoles);
   return (
-    <div className="relative min-h-screen">
+    <div className="relative min-h-screen" data-staff-portal={staffPortal ? "true" : undefined}>
       <img src="/school-logo.jpg" alt="" aria-hidden className="pointer-events-none fixed left-1/2 top-1/2 -z-0 w-[560px] max-w-[80vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-[0.05]" />
       <header className="header-premium z-30 backdrop-blur-xl md:sticky md:top-0">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2 sm:px-4 sm:py-3">
