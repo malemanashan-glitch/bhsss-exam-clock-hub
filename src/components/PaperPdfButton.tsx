@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { FileDown } from "lucide-react";
+import { Download } from "lucide-react";
 import { Btn } from "@/components/Shell";
 import { MathText, GivenSheet } from "@/components/MathText";
 import { downloadPaperPdf } from "@/lib/paper-pdf";
@@ -30,11 +30,11 @@ export function PaperPdfButton({ bankId, role, passcode, teacherId, compact = fa
     finally { setPaper(null); }
   };
   return <>
-    <Btn variant="ghost" className={compact ? "relative h-9 w-9 shrink-0 p-0 transition-colors hover:border-primary/50 hover:text-primary" : "px-3"} disabled={state === "making"} onClick={() => void make()} title={state === "making" ? progress.status : state === "error" ? "Could not make the PDF — try again" : "Download Exam PDF"} aria-label="Download Exam PDF" aria-busy={state === "making"}>
+    <Btn variant="ghost" className={compact ? "relative h-9 w-9 shrink-0 p-0! transition-colors hover:border-primary/50 hover:text-primary" : "px-3"} disabled={state === "making"} onClick={() => void make()} title={state === "making" ? progress.status : state === "error" ? "Could not make the PDF — try again" : "Download Exam PDF"} aria-label="Download Exam PDF" aria-busy={state === "making"}>
       {state === "making" ? <span className="relative flex h-7 w-7 items-center justify-center" role="progressbar" aria-label="PDF generation" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
         <svg viewBox="0 0 32 32" className="absolute inset-0 h-7 w-7 -rotate-90" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" strokeWidth="2" className="text-border" /><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="81.68" strokeDashoffset={81.68 * (1 - progress.percent / 100)} className={progress.percent === 0 ? "origin-center animate-spin motion-reduce:animate-none" : "transition-all motion-reduce:transition-none"} style={progress.percent === 0 ? { strokeDasharray: "20 62" } : undefined} /></svg>
         <span className="text-[8px] font-bold tabular-nums">{progress.percent}%</span>
-      </span> : <FileDown className={`h-4 w-4 ${state === "error" ? "text-destructive" : ""}`} />}{!compact && <span>{state === "making" ? `${progress.percent}%` : "Exam PDF"}</span>}
+      </span> : <Download className={`h-4 w-4 shrink-0 ${state === "error" ? "text-destructive" : ""}`} />}{!compact && <span>{state === "making" ? `${progress.percent}%` : "Exam PDF"}</span>}
     </Btn>
     <span role="status" className="sr-only">{state === "making" ? progress.status : state === "error" ? "Could not make the PDF. Please try again." : ""}</span>
     {paper && <PrintableExam data={paper} refEl={ref} />}

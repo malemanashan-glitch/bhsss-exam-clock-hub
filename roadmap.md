@@ -1,5 +1,9 @@
 # Roadmap
 
+- [x] Fix compact staff PDF download icons on phone and laptop
+- [x] Add owner-only Telegram admin sign-in, confirmed student resets, device clearing, status, broadcasts and lock
+- [x] Verify Telegram authorization and existing student flows with isolated tests; verify download icon in browser
+
 - [x] Page-batched PDF engine, universal percentage progress and compact staff download rings
 - [x] Verify PDF downloads and run regression tests
 

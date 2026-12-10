@@ -1,6 +1,7 @@
 import { subjectsFor } from "@/lib/identity";
 import { RESULT_PIN, hashResultPin } from "@/lib/admin-rules";
-import { MENU, CHANGE_ID_BUTTON, STUDENT_CODE_PATTERN, normalizeStudentCode, isVerifiedTelegramLink, afterWrongPin, pinLockMinutesLeft, statusLines, resultText, escapeHtml, inAudience, PORTAL_SITE, appDownloadUrl, iosAppUrl, appInstallMessage, examLiveMessage, type Audience } from "@/lib/telegram-bot";
+import { MENU, CHANGE_ID_BUTTON, STUDENT_CODE_PATTERN, normalizeStudentCode, isVerifiedTelegramLink, afterWrongPin, pinLockMinutesLeft, statusLines, resultText, escapeHtml, inAudience, PORTAL_SITE, appDownloadUrl, iosAppUrl, appInstallMessage, examLiveMessage, broadcastQuotaError, type Audience } from "@/lib/telegram-bot";
+import { handleAdminMessage, hideAdminInput } from "@/lib/telegram-admin.server";
 import type { Tables } from "@/integrations/supabase/types";
 
 const GATEWAY_URL = "https://connector-gateway.lovable.dev/telegram";
@@ -267,15 +268,50 @@ export async function handleUpdate(update: TgUpdate) {
   const sb = await admin();
   const chatId = msg.chat.id;
   const text = (msg.text ?? "").trim();
-  const { data: existing } = await sb.from("telegram_users").select("*").eq("chat_id", chatId).maybeSingle();
+  const { data: existing, error: stateError } = await sb.from("telegram_users").select("*").eq("chat_id", chatId).maybeSingle();
+  // Fail closed rather than accidentally logging a PIN when its prompt state cannot be read.
+  if (stateError) throw new Error("Could not read bot conversation state.");
   const isPinPrompt = existing?.state === "await_result_pin" || existing?.state === "await_login_pin";
   const isControlText = !text || text.startsWith("/") || text === CHANGE_ID_BUTTON || Object.values(MENU).includes(text as never);
-  const logged = isPinPrompt && !isControlText ? "•••• (passcode hidden)" : text || "[non-text message]";
+  const logged = hideAdminInput(existing?.state ?? "", text) || (isPinPrompt && !isControlText) ? "•••• (passcode hidden)" : text || "[non-text message]";
   const { error: dup } = await sb.from("telegram_messages").insert({ update_id: update.update_id, chat_id: chatId, direction: "in", kind: existing?.state === "await_help" && text && !text.startsWith("/") && !Object.values(MENU).includes(text as never) ? "help" : "chat", text: logged.slice(0, 4000) });
   if (dup) return; // already handled
   const profile = { telegram_user_id: msg.from?.id ?? null, username: msg.from?.username ?? null, first_name: msg.from?.first_name ?? null, last_name: msg.from?.last_name ?? null, language_code: msg.from?.language_code ?? null, last_seen_at: new Date().toISOString(), blocked: false };
   const { data: user } = await sb.from("telegram_users").upsert({ chat_id: chatId, ...profile }, { onConflict: "chat_id" }).select("*").single();
   if (!user) return;
+  const handled = await handleAdminMessage(user, msg.from?.id, text, process.env["IT_ADMIN_PASSCODE"], {
+    save: async (patch) => {
+      const { error } = await sb.from("telegram_users").update(patch).eq("chat_id", chatId);
+      if (error) throw new Error("Could not save admin state.");
+    },
+    claim: async (expected, next) => {
+      const { data, error } = await sb.from("telegram_users").update({ state: "admin_menu", state_data: next })
+        .eq("chat_id", chatId).eq("state", "admin_confirm").eq("state_data", JSON.stringify(expected)).select("chat_id").maybeSingle();
+      if (error) throw new Error("Could not confirm admin action.");
+      return !!data;
+    },
+    reply: (message, markup) => send(chatId, message, markup),
+    deleteMessage: () => tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id }).catch(() => undefined),
+    privateReply: (message) => tg("sendMessage", { chat_id: chatId, text: message, parse_mode: "HTML", protect_content: true }),
+    findStudent: async (id) => {
+      const { data, error } = await sb.from("registered_students").select("student_code,full_name").eq("student_code", id).maybeSingle();
+      if (error) throw new Error("Could not find student.");
+      return data;
+    },
+    resetPin: async (id) => {
+      const pin = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 900000));
+      const { data, error } = await sb.from("registered_students").update({ results_pin_hash: await hashResultPin(id, pin), pin_failures: 0, pin_locked_until: null }).eq("student_code", id).select("id").maybeSingle();
+      if (error || !data) throw new Error("Could not reset passcode.");
+      return pin;
+    },
+    unbind: async (id) => {
+      const { data, error } = await sb.from("registered_students").update({ device_binding_reset_at: new Date().toISOString() }).eq("student_code", id).select("id").maybeSingle();
+      if (error || !data) throw new Error("Could not clear device binding.");
+    },
+    status: adminExamStatus,
+    broadcast: (message) => manualBroadcast("all", message),
+  });
+  if (handled) return;
   const s = await botSettings();
   await notifyStatusChanges().catch((e) => console.error("Status notice failed", e));
   if (!s.bot_enabled) return send(chatId, "⏸ The bot is paused by IT Admin right now. Please use the exam portal.", portalButton(s));
@@ -332,6 +368,37 @@ export async function handleUpdate(update: TgUpdate) {
     return showMenu(chatId, s, "✅ Your message was sent to IT Admin. You will get the reply here.");
   }
   return showMenu(chatId, s, "Please use the menu buttons below.");
+}
+
+/** Shared by portal and bot so the same announcement limits apply to both. */
+export async function manualBroadcast(audience: Audience, message: string) {
+  const sb = await admin();
+  const { data, error } = await sb.from("telegram_broadcasts").select("created_at,audience,message")
+    .eq("kind", "manual").gte("created_at", new Date(Date.now() - 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(50);
+  if (error) throw new Error("Could not verify announcement limits.");
+  const problem = broadcastQuotaError(data ?? [], audience, message);
+  if (problem) throw new Error(problem);
+  return broadcast(audience, `📢 <b>Burka Harbu Exam Portal</b>\n\n${escapeHtml(message)}`, undefined, "manual", message);
+}
+
+/** Counts only the current Director round and its selected papers; never loads student answers. */
+async function adminExamStatus() {
+  const sb = await admin();
+  const { data: s, error } = await sb.from("exam_settings").select("exam_live,practice_mode,current_round,active_bank_id,social_bank_id,scheduled_start,scheduled_close").eq("id", 1).single();
+  if (error || !s) throw new Error("Could not load exam status.");
+  const ids = [s.active_bank_id, s.social_bank_id].filter((x): x is string => !!x);
+  if (!ids.length) return "📊 <b>Director exam status</b>\nNo paper is selected.";
+  const count = (status: string, warnings = false) => {
+    let q = sb.from("exam_attempts").select("id", { count: "exact", head: true }).eq("round", s.current_round).in("bank_id", ids).eq("status", status);
+    if (s.scheduled_start) q = q.gte("started_at", s.scheduled_start);
+    if (s.scheduled_close) q = q.lt("started_at", s.scheduled_close);
+    if (warnings) q = q.gt("violations", 0);
+    return q;
+  };
+  const results = await Promise.all([count("in_progress"), count("submitted"), count("blocked"), count("in_progress", true)]);
+  if (results.some(r => r.error)) throw new Error("Could not load exam counts.");
+  const [writing, submitted, blocked, warnings] = results.map(r => r.count ?? 0);
+  return `📊 <b>Director exam status — Round ${s.current_round}</b>\n${s.exam_live ? "LIVE" : "CLOSED"} · ${s.practice_mode ? "Practice mode" : "Official mode"}\nIn progress (including offline): ${writing}\nSubmitted attempts still saved: ${submitted}\nBlocked: ${blocked}\nIn progress with warnings: ${warnings}\n\nPractice attempts may be removed after review, so these are saved attempt counts, not a historical participation total.`;
 }
 
 /* ---------------- Broadcasts & automatic notices ---------------- */

@@ -11,6 +11,18 @@ export const MENU = {
   signOut: "🚪 Sign out",
   cancel: "⬅️ Back to menu",
 } as const;
+
+export const ADMIN_MENU = {
+  resetPin: "🔑 Reset Passcode",
+  unbind: "📱 Clear Device",
+  examStatus: "📊 Exam Status",
+  broadcast: "📢 Broadcast",
+  exit: "🚪 Exit Admin",
+} as const;
+
+/** Maximum wrong IT Admin passcode attempts in the bot before lockout. */
+export const ADMIN_PIN_MAX_FAILURES = 3;
+export const ADMIN_PIN_LOCK_MIN = 30;
 export const CHANGE_ID_BUTTON = "⬅️ Change ID";
 export const STUDENT_CODE_PATTERN = /^[A-Z0-9-]{3,30}$/;
 export const normalizeStudentCode = (input: string) => input.trim().toUpperCase().replace(/\s+/g, "");

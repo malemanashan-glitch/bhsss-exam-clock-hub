@@ -4,7 +4,7 @@ import { requireAdminPin } from "@/lib/identity";
 import { afterWrongPin, pinLocked, signPinGuard, verifyPinGuard } from "@/lib/admin-rules";
 import {
   AUDIENCES, webhookUrlFor, escapeHtml, isVerifiedTelegramLink,
-  broadcastQuotaError, directReplyQuotaError, REPLY_PER_CHAT_WINDOW_MS, REPLY_SCHOOL_WINDOW_MS,
+  directReplyQuotaError, REPLY_PER_CHAT_WINDOW_MS, REPLY_SCHOOL_WINDOW_MS,
 } from "@/lib/telegram-bot";
 
 const pass = z.string().min(1).max(200);
@@ -158,20 +158,8 @@ export const adminBotBroadcast = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ passcode: pass, audience: z.enum(AUDIENCES.map((a) => a.value) as [string, ...string[]]), message: z.string().trim().min(1).max(3500) }).parse(d))
   .handler(async ({ data }) => {
     await checkPasscode(data.passcode);
-    const sb = await admin();
-    const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
-    const { data: recent, error: recentErr } = await sb
-      .from("telegram_broadcasts")
-      .select("created_at,audience,message")
-      .eq("kind", "manual")
-      .gte("created_at", dayAgo)
-      .order("created_at", { ascending: false })
-      .limit(50);
-    if (recentErr) throw new Error("Could not verify announcement limits.");
-    const quotaErr = broadcastQuotaError(recent ?? [], data.audience, data.message);
-    if (quotaErr) throw new Error(quotaErr);
-    const { broadcast } = await bot();
-    return broadcast(data.audience as (typeof AUDIENCES)[number]["value"], `📢 <b>Burka Harbu Exam Portal</b>\n\n${escapeHtml(data.message)}`, undefined, "manual", data.message);
+    const { manualBroadcast } = await bot();
+    return manualBroadcast(data.audience as (typeof AUDIENCES)[number]["value"], data.message);
   });
 
 /** Message one chat; when replying to a help request, that request is marked answered. */
