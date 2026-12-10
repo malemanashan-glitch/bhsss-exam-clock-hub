@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain, shell, globalShortcut } = require("electron");
 const path = require("node:path");
 
-const PORTAL = "https://bhss-exam-hub.lovable.app/student";
+const PORTAL = "https://bhsss-exam-clock-hub.lovable.app/student";
 const ORIGIN = new URL(PORTAL).origin;
 const VERSION = "1.3";
 let win; let locked = false;

@@ -22,7 +22,7 @@ describe("Telegram bot rules", () => {
     expect(inAudience("all", { ...reg, blocked: true })).toBe(false);
   });
   it("registers the public address, not the signed-in editor preview", () => {
-    const id = "62844dff-65f1-4c44-a6f7-e0f62ed22a7d";
+    const id = "45c45f84-ed62-4a0e-882d-1b3b85e891d0";
     expect(webhookUrlFor(`https://id-preview--${id}.lovable.app`)).toBe(`https://project--${id}-dev.lovable.app/api/public/telegram/webhook`);
     // Another project's preview cannot redirect this school's bot.
     expect(webhookUrlFor("https://id-preview--00000000-0000-0000-0000-000000000000.lovable.app")).toBe(`${LIVE_SITE}/api/public/telegram/webhook`);
@@ -32,7 +32,7 @@ describe("Telegram bot rules", () => {
   });
   it("opens the new live site from the bot until Vercel is redeployed, and the bot reports to the live site", () => {
     expect(PORTAL_SITE).toBe("https://bhsss-exam-portal.vercel.app");
-    expect(webhookUrlFor(VERCEL_SITE)).toBe("https://bhss-exam-hub.lovable.app/api/public/telegram/webhook");
+    expect(webhookUrlFor(VERCEL_SITE)).toBe("https://bhsss-exam-clock-hub.lovable.app/api/public/telegram/webhook");
   });
   it("shows only subject scores and the total, like the portal", () => {
     const t = resultText({ name: "Abdi", grade: "12", section: "A", stream: "Natural Science", subjects: ["Physics", "Biology"], scores: { Physics: 80 } });
