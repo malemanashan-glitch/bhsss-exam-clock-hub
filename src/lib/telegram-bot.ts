@@ -13,6 +13,7 @@ export const MENU = {
 } as const;
 
 export const ADMIN_MENU = {
+  person: "👤 View / Edit Person",
   resetPin: "🔑 Reset Passcode",
   unbind: "📱 Clear Device",
   examStatus: "📊 Exam Status",

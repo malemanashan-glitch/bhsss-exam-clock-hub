@@ -293,6 +293,19 @@ export async function handleUpdate(update: TgUpdate) {
     reply: (message, markup) => send(chatId, message, markup),
     deleteMessage: () => tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id }).catch(() => undefined),
     privateReply: (message) => tg("sendMessage", { chat_id: chatId, text: message, parse_mode: "HTML", protect_content: true }),
+    findPerson: async (id) => {
+      const { data: person, error } = await sb.from("school_roster").select("id,kind,full_name,grade,section,stream,gender,batch,subjects").eq("id", id).maybeSingle();
+      if (error) throw new Error("Could not find person.");
+      if (!person || (person.kind !== "student" && person.kind !== "teacher")) return null;
+      if (person.kind === "teacher") return { ...person, kind: "teacher" };
+      const { data: registration, error: regError } = await sb.from("registered_students").select("face_verified").eq("student_code", id).maybeSingle();
+      if (regError) throw new Error("Could not load registration.");
+      return { ...person, kind: "student", registration: !registration ? "Not registered" : registration.face_verified ? "Registered — face verified" : "Registered — face not verified" };
+    },
+    editPerson: async (edit) => {
+      const { error } = await sb.rpc("admin_bot_edit_person", { p_id: edit.id, p_kind: edit.kind, p_field: edit.field, p_before: edit.before, p_value: edit.value });
+      if (error) throw new Error("Could not save correction. Look up the person again in case their details changed.");
+    },
     findStudent: async (id) => {
       const { data, error } = await sb.from("registered_students").select("student_code,full_name").eq("student_code", id).maybeSingle();
       if (error) throw new Error("Could not find student.");

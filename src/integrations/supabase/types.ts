@@ -963,6 +963,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_bot_edit_person: {
+        Args: {
+          p_before: Json
+          p_field: string
+          p_id: string
+          p_kind: string
+          p_value: Json
+        }
+        Returns: undefined
+      }
       admin_edit_identity_name: {
         Args: { new_name: string; person_id: string; person_target: string }
         Returns: undefined

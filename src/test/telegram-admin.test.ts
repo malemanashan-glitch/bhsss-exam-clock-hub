@@ -6,6 +6,7 @@ import {
 
 import type { Tables } from "@/integrations/supabase/types";
 import { ADMIN_MENU } from "@/lib/telegram-bot";
+import { PERSON_FIELDS, editValue, parsePersonEdit, type BotPerson } from "@/lib/telegram-person";
 
 const OWNER = TELEGRAM_ADMIN_ID;
 const SECRET = "test-admin-secret-key";
@@ -72,6 +73,8 @@ function fixture(chatId = OWNER) {
     }),
     reply: vi.fn(async () => true), deleteMessage: vi.fn(async () => true), privateReply: vi.fn(async () => true),
     findStudent: vi.fn(async id => ({ student_code: id, full_name: "Test Student" })),
+    findPerson: vi.fn(async id => ({ id, kind: id.startsWith("T-") ? "teacher" : "student", full_name: "Test Person", grade: "12", section: "A", stream: "Natural Science", gender: "M", batch: "2026/27", subjects: id.startsWith("T-") ? ["Mathematics"] : [], registration: "Not registered" } as BotPerson)),
+    editPerson: vi.fn(async () => undefined),
     resetPin: vi.fn(async () => "654321"), unbind: vi.fn(async () => undefined),
     status: vi.fn(async () => "LIVE · Practice mode"), broadcast: vi.fn(async () => ({ sent: 10, failed: 1 })),
   };
@@ -81,6 +84,76 @@ function fixture(chatId = OWNER) {
 }
 
 describe("private Telegram admin conversation", () => {
+  it("looks up student and teacher IDs directly only in owner admin mode", async () => {
+    const f = fixture(); await f.login();
+    await f.step("bh-12a-01");
+    expect(f.svc.findPerson).toHaveBeenLastCalledWith("BH-12A-01");
+    expect(f.user.state).toBe("admin_person");
+    await f.step("T-NAT-01");
+    expect(f.svc.findPerson).toHaveBeenLastCalledWith("T-NAT-01");
+    expect(f.svc.editPerson).not.toHaveBeenCalled();
+  });
+  it("uses the lookup button and rejects incorrect or nonexistent IDs", async () => {
+    const f = fixture(); await f.login(); await f.step(ADMIN_MENU.person);
+    expect(f.user.state).toBe("admin_lookup");
+    await f.step("wrong ID"); expect(f.svc.findPerson).not.toHaveBeenCalled();
+    vi.mocked(f.svc.findPerson).mockResolvedValueOnce(null);
+    await f.step("BH-12A-01");
+    expect(f.user.state).toBe("admin_lookup"); expect(f.svc.editPerson).not.toHaveBeenCalled();
+  });
+  it("denies lookup and edits to other accounts or expired sessions", async () => {
+    const outsider = fixture(999); await outsider.step("/person BH-12A-01");
+    expect(outsider.svc.findPerson).not.toHaveBeenCalled();
+    const f = fixture(); await f.step("/person T-NAT-01");
+    expect(f.svc.findPerson).not.toHaveBeenCalled();
+    await f.login(); await f.step("BH-12A-01", NOW + 15 * 60_000 + 1);
+    expect(f.svc.findPerson).not.toHaveBeenCalled(); expect(f.svc.editPerson).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["BH-12A-01", "full_name", "Corrected Student", "Corrected Student"],
+    ["BH-12A-01", "section", "b", "B"],
+    ["BH-12A-01", "grade", "11", "11"],
+    ["BH-12A-01", "stream", "Social Science", "Social Science"],
+    ["BH-12A-01", "gender", "Female", "F"],
+    ["BH-12A-01", "batch", "2027/28", "2027/28"],
+    ["T-NAT-01", "subjects", "Mathematics, SAT", ["Mathematics", "SAT"]],
+    ["T-NAT-01", "stream", "Both", "Both"],
+  ] as const)("confirms %s %s edits without immediate changes", async (id, field, input, expected) => {
+    const f = fixture(); await f.login(); await f.step(id); await f.step(PERSON_FIELDS[field]); await f.step(input);
+    expect(f.user.state).toBe("admin_confirm"); expect(f.svc.editPerson).not.toHaveBeenCalled();
+    await f.step("✅ Confirm");
+    expect(f.svc.editPerson).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, field, value: expected }));
+    expect(f.svc.resetPin).not.toHaveBeenCalled(); expect(f.svc.unbind).not.toHaveBeenCalled();
+    await f.step("✅ Confirm"); expect(f.svc.editPerson).toHaveBeenCalledTimes(1);
+  });
+  it("cancel, expired confirmation and changed signed payload never save edits", async () => {
+    const f = fixture(); await f.login();
+    const preview = async () => { await f.step("BH-12A-01"); await f.step(PERSON_FIELDS.section); await f.step("B"); };
+    await preview(); await f.step("❌ Cancel"); await f.step("✅ Confirm");
+    await preview(); await f.step("✅ Confirm", NOW + 2 * 60_000 + 1);
+    await preview();
+    const state = f.user.state_data as { pending: { target: string } };
+    state.pending.target = state.pending.target.replace('"B"', '"C"');
+    await f.step("✅ Confirm"); expect(f.svc.editPerson).not.toHaveBeenCalled();
+  });
+  it("consumes edit confirmation once even with a concurrent replay", async () => {
+    const f = fixture(); await f.login(); await f.step("BH-12A-01"); await f.step(PERSON_FIELDS.section); await f.step("B");
+    const stale = JSON.parse(JSON.stringify(f.user)) as Tables<"telegram_users">;
+    await f.step("✅ Confirm"); await handleAdminMessage(stale, OWNER, "✅ Confirm", SECRET, f.svc, NOW);
+    expect(f.svc.editPerson).toHaveBeenCalledTimes(1);
+  });
+  it("refuses invalid student streams and teacher subjects before confirmation", async () => {
+    const f = fixture(); await f.login(); await f.step("BH-12A-01"); await f.step(PERSON_FIELDS.stream); await f.step("Both");
+    expect(f.user.state).toBe("admin_edit"); expect(f.svc.editPerson).not.toHaveBeenCalled();
+    await f.step("❌ Cancel"); await f.step("T-NAT-01"); await f.step(PERSON_FIELDS.subjects); await f.step("Unknown");
+    expect(f.user.state).toBe("admin_edit"); expect(f.svc.editPerson).not.toHaveBeenCalled();
+  });
+  it("does not report success when saving a stale preview fails", async () => {
+    const f = fixture(); await f.login(); await f.step("BH-12A-01"); await f.step(PERSON_FIELDS.section); await f.step("B");
+    vi.mocked(f.svc.editPerson).mockRejectedValueOnce(new Error("Details changed"));
+    await f.step("✅ Confirm");
+    expect(f.svc.reply).toHaveBeenLastCalledWith(expect.stringContaining("could not"), expect.anything());
+  });
   it("rejects a username impersonator before any student read or change", async () => {
     const f = fixture(999);
     await f.step("/admin"); await f.step("/reset BH-12A-01"); await f.step("/adminstatus");
@@ -183,5 +256,21 @@ describe("private Telegram admin conversation", () => {
       expect(await f.step(text)).toBe(false);
     }
     expect(f.svc.save).not.toHaveBeenCalled(); expect(f.svc.reply).not.toHaveBeenCalled();
+  });
+});
+
+describe("Telegram editable detail rules", () => {
+  it("normalizes names, sections, genders and subject lists", () => {
+    expect(editValue("student", "full_name", "  Corrected   Name  ")).toBe("Corrected Name");
+    expect(editValue("student", "section", "b")).toBe("B");
+    expect(editValue("student", "gender", "female")).toBe("F");
+    expect(editValue("teacher", "subjects", "mathematics, sat")).toEqual(["Mathematics", "SAT"]);
+  });
+  it("rejects invalid, duplicate and student-only-incompatible edits", () => {
+    expect(() => editValue("student", "stream", "Both")).toThrow();
+    expect(() => editValue("student", "subjects", "SAT")).toThrow();
+    expect(() => editValue("teacher", "subjects", "SAT, SAT")).toThrow();
+    expect(() => editValue("student", "full_name", "A")).toThrow();
+    expect(() => parsePersonEdit(JSON.stringify({ id: "BH-12A-01", kind: "student", field: "results_pin_hash", before: "", value: "test" }))).toThrow();
   });
 });

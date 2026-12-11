@@ -1,12 +1,13 @@
 import { ADMIN_MENU, ADMIN_PIN_MAX_FAILURES, ADMIN_PIN_LOCK_MIN, escapeHtml } from "@/lib/telegram-bot";
 import type { Tables } from "@/integrations/supabase/types";
+import { PERSON_FIELDS, isPersonId, editValue, parsePersonEdit, personText, displayValue, type BotPerson, type PersonField, type PersonEdit } from "@/lib/telegram-person";
 
 // Verified against this account's existing bot record. Usernames never grant access.
 export const TELEGRAM_ADMIN_ID = 7960720502;
 export const ADMIN_SESSION_MS = 15 * 60_000;
 const CONFIRM_MS = 2 * 60_000;
 type User = Tables<"telegram_users">;
-type State = { session: string; pending?: { action: "reset" | "unbind" | "broadcast"; target: string; approval: string } };
+type State = { session: string; person?: { id: string; kind: BotPerson["kind"]; field?: PersonField }; pending?: { action: "reset" | "unbind" | "broadcast" | "edit"; target: string; approval: string } };
 type Patch = Partial<Pick<User, "state" | "state_data" | "pin_failures" | "pin_locked_until">>;
 export type AdminServices = {
   save: (patch: Patch) => Promise<void>;
@@ -15,16 +16,18 @@ export type AdminServices = {
   deleteMessage: () => Promise<unknown>;
   privateReply: (text: string) => Promise<unknown>;
   findStudent: (id: string) => Promise<{ full_name: string; student_code: string } | null>;
+  findPerson: (id: string) => Promise<BotPerson | null>;
+  editPerson: (edit: PersonEdit) => Promise<void>;
   resetPin: (id: string) => Promise<string>;
   unbind: (id: string) => Promise<void>;
   status: () => Promise<string>;
   broadcast: (text: string) => Promise<{ sent: number; failed: number }>;
 };
-const keyboard = { keyboard: [[{ text: ADMIN_MENU.resetPin }, { text: ADMIN_MENU.unbind }], [{ text: ADMIN_MENU.examStatus }, { text: ADMIN_MENU.broadcast }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
+const keyboard = { keyboard: [[{ text: ADMIN_MENU.person }], [{ text: ADMIN_MENU.resetPin }, { text: ADMIN_MENU.unbind }], [{ text: ADMIN_MENU.examStatus }, { text: ADMIN_MENU.broadcast }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const confirmKeyboard = { keyboard: [[{ text: "✅ Confirm" }, { text: "❌ Cancel" }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const cancelKeyboard = { keyboard: [[{ text: "❌ Cancel" }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const noKeyboard = { remove_keyboard: true };
-const adminCommand = /^\/(?:admin|reset|unbind|broadcast|adminstatus|lock|confirm|cancel)(?:\s|$)/i;
+const adminCommand = /^\/(?:admin|person|reset|unbind|broadcast|adminstatus|lock|confirm|cancel)(?:\s|$)/i;
 export const isAdminInput = (state: string, text: string) => state.startsWith("admin_") || state === "await_admin_pin" || adminCommand.test(text) || Object.values(ADMIN_MENU).includes(text as never);
 /** Everything typed at the PIN prompt is hidden, including slash-prefixed passwords. */
 export const hideAdminInput = (state: string, text: string) => state === "await_admin_pin" || /^\/admin\s+/i.test(text);
@@ -51,11 +54,17 @@ export async function verifyBotToken(secret: string, token: string, kind: string
 function readState(raw: User["state_data"]): State {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { session: "" };
   const session = typeof raw["session"] === "string" ? raw["session"] : "";
-  const p = raw["pending"];
-  if (p && typeof p === "object" && !Array.isArray(p) && (p["action"] === "reset" || p["action"] === "unbind" || p["action"] === "broadcast") && typeof p["target"] === "string" && typeof p["approval"] === "string") {
-    return { session, pending: { action: p["action"], target: p["target"], approval: p["approval"] } };
+  const selected = raw["person"];
+  const base: State = { session };
+  if (selected && typeof selected === "object" && !Array.isArray(selected) && typeof selected["id"] === "string" && isPersonId(selected["id"]) && (selected["kind"] === "student" || selected["kind"] === "teacher")) {
+    const field = selected["field"];
+    base.person = { id: selected["id"], kind: selected["kind"], ...(typeof field === "string" && Object.hasOwn(PERSON_FIELDS, field) ? { field: field as PersonField } : {}) };
   }
-  return { session };
+  const p = raw["pending"];
+  if (p && typeof p === "object" && !Array.isArray(p) && (p["action"] === "reset" || p["action"] === "unbind" || p["action"] === "broadcast" || p["action"] === "edit") && typeof p["target"] === "string" && typeof p["approval"] === "string") {
+    return { ...base, pending: { action: p["action"], target: p["target"], approval: p["approval"] } };
+  }
+  return base;
 }
 const menuText = "🔐 <b>IT Admin</b>\n\nChoose an action below. Admin access expires after 15 minutes; /lock exits immediately.";
 
@@ -128,16 +137,62 @@ export async function handleAdminMessage(user: User, senderId: number | undefine
       } else if (pending.action === "unbind") {
         await svc.unbind(pending.target);
         await svc.reply(`✅ Device binding cleared for <code>${escapeHtml(pending.target)}</code>. Their login passcode and exam answers are unchanged.`, keyboard);
+      } else if (pending.action === "edit") {
+        const edit = parsePersonEdit(pending.target);
+        await svc.editPerson(edit);
+        await svc.reply(`✅ Saved ${escapeHtml(PERSON_FIELDS[edit.field].replace("✏️ Edit ", ""))} for <code>${escapeHtml(edit.id)}</code>. Send their ID to review the updated details.`, keyboard);
       } else {
         const result = await svc.broadcast(pending.target);
         await svc.reply(`📢 Announcement sent to ${result.sent} users; ${result.failed} failed.`, keyboard);
       }
-    } catch { await svc.reply("The action could not be completed. Check the portal before trying again; a passcode reset may have succeeded even if its message was not delivered.", keyboard); }
+    } catch { await svc.reply(pending.action === "edit" ? "The correction could not be completed. Look up the ID again to check its latest details before retrying." : "The action could not be completed. Check the portal before trying again; a passcode reset may have succeeded even if its message was not delivered.", keyboard); }
     return true;
   }
   if (text === ADMIN_MENU.examStatus || command === "/adminstatus") {
     try { await svc.reply(await svc.status(), keyboard); }
     catch { await svc.reply("Could not load exam status. Please try again.", keyboard); }
+    return true;
+  }
+  const lookup = text === ADMIN_MENU.person || command === "/person";
+  if (lookup && !argument) {
+    await svc.save({ state: "admin_lookup", state_data: base });
+    await svc.reply("Send a Student ID (BH-12A-01) or Teacher ID (T-NAT-01).", cancelKeyboard);
+    return true;
+  }
+  const directId = !text.startsWith("/") && isPersonId(text.trim()) && ["admin_menu", "admin_lookup", "admin_person"].includes(user.state);
+  if (lookup || directId || user.state === "admin_lookup" && !text.startsWith("/")) {
+    const id = (lookup ? argument : text).trim().toUpperCase();
+    if (!isPersonId(id)) { await svc.reply("Check the ID: use BH-12A-01 for a student or T-NAT-01 for a teacher.", cancelKeyboard); return true; }
+    try {
+      const person = await svc.findPerson(id);
+      if (!person) { await svc.save({ state: "admin_lookup", state_data: base }); await svc.reply("No student or teacher has that ID. Check it and try again.", cancelKeyboard); return true; }
+      await svc.save({ state: "admin_person", state_data: { ...base, person: { id, kind: person.kind } } });
+      const fields = Object.entries(PERSON_FIELDS).filter(([field]) => person.kind === "teacher" || field !== "subjects");
+      await svc.reply(personText(person), { keyboard: [...fields.map(([, label]) => [{ text: label }]), [{ text: "❌ Cancel" }, { text: ADMIN_MENU.exit }]], resize_keyboard: true });
+    } catch { await svc.reply("Could not load details. Try again; no changes were made.", keyboard); }
+    return true;
+  }
+  const chosenField = (Object.entries(PERSON_FIELDS).find(([, label]) => label === text)?.[0]) as PersonField | undefined;
+  if (chosenField && state.person) {
+    if (chosenField === "subjects" && state.person.kind !== "teacher") { await svc.reply("Only teachers have assigned subjects.", cancelKeyboard); return true; }
+    await svc.save({ state: "admin_edit", state_data: { ...base, person: { ...state.person, field: chosenField } } });
+    const options = chosenField === "gender" ? ["Male", "Female"] : chosenField === "stream" ? ["Natural Science", "Social Science", ...(state.person.kind === "teacher" ? ["Both"] : [])] : chosenField === "section" && state.person.kind === "student" ? ["A", "B", "C"] : [];
+    await svc.reply(`Send the corrected ${chosenField === "full_name" ? "name" : chosenField}${chosenField === "subjects" ? " separated by commas (for example Mathematics, SAT)" : ""}. You will preview and confirm before saving.`, { keyboard: [...options.map(value => [{ text: value }]), ...cancelKeyboard.keyboard], resize_keyboard: true });
+    return true;
+  }
+  if (user.state === "admin_edit" && state.person?.field && !text.startsWith("/")) {
+    try {
+      const { id, kind, field } = state.person;
+      const value = editValue(kind, field, text);
+      const current = await svc.findPerson(id);
+      if (!current || current.kind !== kind) throw new Error("Person not found. Cancel and look up the ID again.");
+      const edit: PersonEdit = { id, kind, field, before: current[field], value };
+      if (JSON.stringify(edit.before) === JSON.stringify(value)) { await svc.reply("This detail is already set to that value. Send a different value or cancel.", cancelKeyboard); return true; }
+      const target = JSON.stringify(edit);
+      const approval = await issueBotToken(secret, "edit", target, CONFIRM_MS, now);
+      await svc.save({ state: "admin_confirm", state_data: { ...base, pending: { action: "edit", target, approval } } });
+      await svc.reply(`✏️ <b>Confirm correction</b>\n${escapeHtml(current.full_name)} (<code>${escapeHtml(id)}</code>)\n${escapeHtml(PERSON_FIELDS[field])}\nFrom: ${escapeHtml(displayValue(edit.before))}\nTo: ${escapeHtml(displayValue(value))}\n\nMarks, answers, IDs and passcodes are unchanged. Confirm within 2 minutes, or cancel.`, confirmKeyboard);
+    } catch (error) { await svc.reply(error instanceof Error ? escapeHtml(error.message) : "Could not preview the correction. No changes were made.", cancelKeyboard); }
     return true;
   }
   const reset = command === "/reset" || text === ADMIN_MENU.resetPin;

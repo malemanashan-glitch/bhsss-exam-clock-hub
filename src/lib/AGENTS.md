@@ -1,5 +1,7 @@
 # src/lib notes
 
+- Telegram person lookup/edit rules live in `telegram-person.ts`; owner-session checks and signed exact-value approvals stay in `telegram-admin.server.ts`, and `admin_bot_edit_person` saves roster/registration corrections atomically with a stale-preview check, preserving IDs, credentials and exam data.
+
 - Mathematics teachers may also upload and view SAT papers (`uploadSubjects`); a paper's `target_stream` comes from the teacher, so a Social Science teacher's SAT reaches only Social Science students.
 - One active paper per stream: `exam_settings.active_bank_id` (Natural) and `social_bank_id` (Social) can be live together; every exam call resolves the student's paper by stream.
 - Student devices persist answers immediately to localStorage, debounce answer saves (`ANSWER_SYNC_DEBOUNCE_MS`), coalesce in-flight syncs, and send jittered keep-alives; offline is unlimited (amber header pill, timer keeps running, batch sync with a 3 s green pill on reconnect) and the Admin traffic gate makes devices buffer locally. `usePublicState` pauses during active exams, `getPublicState` throttles maintenance RPCs, and `student()` updates `session_seen_at` at most once per `SESSION_TOUCH_MS`.

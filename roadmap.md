@@ -1,5 +1,9 @@
 # Roadmap
 
+- [x] Add private Telegram student/teacher ID lookup and confirmed detail editing
+- [x] Test authorization, edit confirmation, cancellation, and unchanged student flows
+- [ ] Publish Telegram lookup/edit updates and check from the owner's Telegram account — waiting on owner publication and Telegram access
+
 - [x] Fix compact staff PDF download icons on phone and laptop
 - [x] Add owner-only Telegram admin sign-in, confirmed student resets, device clearing, status, broadcasts and lock
 - [x] Verify Telegram authorization and existing student flows with isolated tests; verify download icon in browser
