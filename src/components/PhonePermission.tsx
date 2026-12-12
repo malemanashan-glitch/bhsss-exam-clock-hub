@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { KeyRound, Copy, ShieldOff, RefreshCw } from "lucide-react";
 import { Panel, Btn } from "@/components/Shell";
@@ -8,26 +9,32 @@ export function PhonePermission({ passcode, students }: { passcode: string; stud
   const issue = useServerFn(adminIssueWebPermission);
   const [studentId, setStudentId] = useState("");
   const [result, setResult] = useState<Awaited<ReturnType<typeof adminIssueWebPermission>> | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<boolean | null>(null);
+  const mutation = useMutation({ mutationFn: (revoke: boolean) => issue({ data: { passcode, studentId, revoke } }) });
+  const busy = mutation.isPending;
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const run = async (revoke = false) => {
-    setBusy(true); setError(""); setCopied(false); setResult(null);
-    try { setResult(await issue({ data: { passcode, studentId, revoke } })); }
+    setPending(null); setError(""); setCopied(false); setResult(null);
+    try { setResult(await mutation.mutateAsync(revoke)); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not update permission."); }
-    finally { setBusy(false); }
+
   };
   return <Panel title="Phone web permission" icon={<KeyRound className="h-4 w-4" />}>
     <div className="flex flex-wrap items-end gap-3">
       <label className="min-w-0 flex-1 text-xs text-muted-foreground">Student
-        <select aria-label="Phone permission student" className="field mt-1" value={studentId} onChange={(e) => { setStudentId(e.target.value); setResult(null); setError(""); }}>
+        <select aria-label="Phone permission student" className="field mt-1" value={studentId} onChange={(e) => { setStudentId(e.target.value); setPending(null); setResult(null); setError(""); }}>
           <option value="">Select a student</option>
           {students.map((s) => <option key={s.code} value={s.code}>{s.section} · {s.name} · {s.code}</option>)}
         </select>
       </label>
-      <Btn disabled={!studentId || busy} onClick={() => run()}><RefreshCw className="h-4 w-4" />Generate code</Btn>
-      <Btn variant="ghost" disabled={!studentId || busy} onClick={() => run(true)} title="Revoke phone web permission"><ShieldOff className="h-4 w-4" />Revoke</Btn>
+      <Btn disabled={!studentId || busy} onClick={() => setPending(false)}><RefreshCw className="h-4 w-4" />Generate code</Btn>
+      <Btn variant="ghost" disabled={!studentId || busy} onClick={() => setPending(true)} title="Revoke phone web permission"><ShieldOff className="h-4 w-4" />Revoke</Btn>
     </div>
+    {pending !== null && <div role="dialog" aria-label="Confirm web permission" className="mt-3 rounded-xl border border-border p-3">
+      <p className="text-sm">{pending ? "Revoke this student’s unused code and existing browser permission?" : "Generate a new one-use code? Any previous unused code for this student stops working."} {students.find(s => s.code === studentId)?.name} · {studentId}. Login passcodes and exam answers are unchanged.</p>
+      <div className="mt-2 flex gap-2"><Btn onClick={() => run(pending)}>Confirm</Btn><Btn variant="ghost" onClick={() => setPending(null)}>Cancel</Btn></div>
+    </div>}
     {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
     {result && <div role="status" className="mt-4 border-t border-border pt-3">
       <p className="text-sm font-semibold">{result.name}</p>

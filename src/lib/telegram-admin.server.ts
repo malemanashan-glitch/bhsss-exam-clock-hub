@@ -7,27 +7,30 @@ export const TELEGRAM_ADMIN_ID = 7960720502;
 export const ADMIN_SESSION_MS = 15 * 60_000;
 const CONFIRM_MS = 2 * 60_000;
 type User = Tables<"telegram_users">;
-type State = { session: string; person?: { id: string; kind: BotPerson["kind"]; field?: PersonField }; pending?: { action: "reset" | "unbind" | "broadcast" | "edit"; target: string; approval: string } };
+type State = { session: string; person?: { id: string; kind: BotPerson["kind"]; field?: PersonField }; pending?: { action: "reset" | "unbind" | "broadcast" | "edit" | "web" | "revoke" | "room"; target: string; approval: string } };
 type Patch = Partial<Pick<User, "state" | "state_data" | "pin_failures" | "pin_locked_until">>;
 export type AdminServices = {
   save: (patch: Patch) => Promise<void>;
   claim: (expected: User["state_data"], next: State) => Promise<boolean>;
   reply: (text: string, keyboard?: unknown) => Promise<unknown>;
   deleteMessage: () => Promise<unknown>;
-  privateReply: (text: string) => Promise<unknown>;
+  privateReply: (text: string, keyboard?: unknown) => Promise<unknown>;
   findStudent: (id: string) => Promise<{ full_name: string; student_code: string } | null>;
   findPerson: (id: string) => Promise<BotPerson | null>;
   editPerson: (edit: PersonEdit) => Promise<void>;
   resetPin: (id: string) => Promise<string>;
   unbind: (id: string) => Promise<void>;
+  roomCodes: () => Promise<{ codes: { section: string; code: string }[] }>;
+  rotateRoom: (section: string) => Promise<{ codes: { section: string; code: string }[] }>;
+  webPermission: (id: string, revoke: boolean) => Promise<{ studentId: string; name: string; code: string | null; expires: string | null }>;
   status: () => Promise<string>;
   broadcast: (text: string) => Promise<{ sent: number; failed: number }>;
 };
-const keyboard = { keyboard: [[{ text: ADMIN_MENU.person }], [{ text: ADMIN_MENU.resetPin }, { text: ADMIN_MENU.unbind }], [{ text: ADMIN_MENU.examStatus }, { text: ADMIN_MENU.broadcast }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
+const keyboard = { keyboard: [[{ text: ADMIN_MENU.person }], [{ text: ADMIN_MENU.resetPin }, { text: ADMIN_MENU.unbind }], [{ text: ADMIN_MENU.webCode }, { text: ADMIN_MENU.roomCodes }], [{ text: ADMIN_MENU.examStatus }, { text: ADMIN_MENU.broadcast }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const confirmKeyboard = { keyboard: [[{ text: "✅ Confirm" }, { text: "❌ Cancel" }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const cancelKeyboard = { keyboard: [[{ text: "❌ Cancel" }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const noKeyboard = { remove_keyboard: true };
-const adminCommand = /^\/(?:admin|person|reset|unbind|broadcast|adminstatus|lock|confirm|cancel)(?:\s|$)/i;
+const adminCommand = /^\/(?:admin|person|webcode|revokeweb|roomcodes|rotateroom|reset|unbind|broadcast|adminstatus|lock|confirm|cancel)(?:\s|$)/i;
 export const isAdminInput = (state: string, text: string) => state.startsWith("admin_") || state === "await_admin_pin" || adminCommand.test(text) || Object.values(ADMIN_MENU).includes(text as never);
 /** Everything typed at the PIN prompt is hidden, including slash-prefixed passwords. */
 export const hideAdminInput = (state: string, text: string) => state === "await_admin_pin" || /^\/admin\s+/i.test(text);
@@ -61,7 +64,7 @@ function readState(raw: User["state_data"]): State {
     base.person = { id: selected["id"], kind: selected["kind"], ...(typeof field === "string" && Object.hasOwn(PERSON_FIELDS, field) ? { field: field as PersonField } : {}) };
   }
   const p = raw["pending"];
-  if (p && typeof p === "object" && !Array.isArray(p) && (p["action"] === "reset" || p["action"] === "unbind" || p["action"] === "broadcast" || p["action"] === "edit") && typeof p["target"] === "string" && typeof p["approval"] === "string") {
+  if (p && typeof p === "object" && !Array.isArray(p) && (p["action"] === "reset" || p["action"] === "unbind" || p["action"] === "broadcast" || p["action"] === "edit" || p["action"] === "web" || p["action"] === "revoke" || p["action"] === "room") && typeof p["target"] === "string" && typeof p["approval"] === "string") {
     return { ...base, pending: { action: p["action"], target: p["target"], approval: p["approval"] } };
   }
   return base;
@@ -137,6 +140,17 @@ export async function handleAdminMessage(user: User, senderId: number | undefine
       } else if (pending.action === "unbind") {
         await svc.unbind(pending.target);
         await svc.reply(`✅ Device binding cleared for <code>${escapeHtml(pending.target)}</code>. Their login passcode and exam answers are unchanged.`, keyboard);
+      } else if (pending.action === "web" || pending.action === "revoke") {
+        const rooms = await svc.roomCodes();
+        const person = await svc.findPerson(pending.target);
+        const result = await svc.webPermission(pending.target, pending.action === "revoke");
+        await svc.save({ state: "admin_menu", state_data: { ...base, person: { id: pending.target, kind: "student" } } });
+        const section = person ? `${person.grade}${person.section}`.toUpperCase() : "";
+        const room = rooms.codes.find(r => r.section === section)?.code;
+        await svc.privateReply(`🌐 <b>${escapeHtml(result.name)}</b> (<code>${escapeHtml(result.studentId)}</code>)\n${result.code ? `One-use web permission: <tg-spoiler>${result.code}</tg-spoiler>\nValid for 30 minutes; browser permission lasts 6 hours after use. Previous unused code is cancelled.` : "Web permission revoked, including existing browser permission."}\nSection ${escapeHtml(section)} room entry code: ${room ? `<tg-spoiler>${escapeHtml(room)}</tg-spoiler>` : "Not configured"}\nThese are NOT login passcodes. Room codes are shared by the section, not single-use.\nTo replace: /webcode ${escapeHtml(result.studentId)}\nTo revoke: /revokeweb ${escapeHtml(result.studentId)}`, { keyboard: [[{ text: "🔄 Generate New Code" }, { text: "🚫 Revoke Web Access" }], [{ text: "🔀 Rotate Room Code" }, { text: ADMIN_MENU.roomCodes }], ...keyboard.keyboard], resize_keyboard: true });
+      } else if (pending.action === "room") {
+        const rooms = await svc.rotateRoom(pending.target);
+        await svc.privateReply(`🏫 New room entry codes:\n${rooms.codes.filter(r => pending.target === "all" || r.section === pending.target).map(r => `${escapeHtml(r.section)}: <tg-spoiler>${escapeHtml(r.code)}</tg-spoiler>`).join("\n")}\nOld codes no longer allow new exam starts. Existing attempts and login passcodes are unchanged.`, keyboard);
       } else if (pending.action === "edit") {
         const edit = parsePersonEdit(pending.target);
         await svc.editPerson(edit);
@@ -145,12 +159,51 @@ export async function handleAdminMessage(user: User, senderId: number | undefine
         const result = await svc.broadcast(pending.target);
         await svc.reply(`📢 Announcement sent to ${result.sent} users; ${result.failed} failed.`, keyboard);
       }
-    } catch { await svc.reply(pending.action === "edit" ? "The correction could not be completed. Look up the ID again to check its latest details before retrying." : "The action could not be completed. Check the portal before trying again; a passcode reset may have succeeded even if its message was not delivered.", keyboard); }
+    } catch { await svc.reply(pending.action === "edit" ? "The correction could not be completed. Look up the ID again to check its latest details before retrying." : "The action could not be completed or its reply was not delivered. A change may already have succeeded. Check the portal before retrying.", keyboard); }
     return true;
   }
   if (text === ADMIN_MENU.examStatus || command === "/adminstatus") {
     try { await svc.reply(await svc.status(), keyboard); }
     catch { await svc.reply("Could not load exam status. Please try again.", keyboard); }
+    return true;
+  }
+  const web = text === "🔄 Generate New Code" || text === ADMIN_MENU.webCode || command === "/webcode";
+  const revoke = command === "/revokeweb" || text === "🚫 Revoke Web Access";
+  const rotate = command === "/rotateroom" || text === "🔀 Rotate Room Code";
+  if (command === "/roomcodes" || text === ADMIN_MENU.roomCodes) {
+    try {
+      const rooms = await svc.roomCodes();
+      await svc.privateReply(`🏫 <b>Room entry codes</b>\n${rooms.codes.map(r => `${escapeHtml(r.section)}: ${r.code ? `<tg-spoiler>${escapeHtml(r.code)}</tg-spoiler>` : "Not configured"}`).join("\n")}\nUsed only to START an exam, not to log in.\nChange one section: /rotateroom 12A\nChange all sections: /rotateroom all`, keyboard);
+    } catch { await svc.reply("Could not load room codes. No codes were changed.", keyboard); }
+    return true;
+  }
+  const selectedStudent = state.person?.kind === "student" ? state.person.id : "";
+  if ((web || revoke || rotate) && !argument && !(selectedStudent && !rotate)) {
+    await svc.save({ state: rotate ? "admin_room" : revoke ? "admin_revoke" : "admin_web", state_data: base });
+    await svc.reply(rotate ? "Send the section (12A, 12B, 12C) or all. You must confirm before its room code changes." : "Send the Student ID. You must confirm before generating or revoking their web permission.", cancelKeyboard);
+    return true;
+  }
+  const codeAction = web ? "web" : revoke ? "revoke" : rotate ? "room" : user.state === "admin_web" ? "web" : user.state === "admin_revoke" ? "revoke" : user.state === "admin_room" ? "room" : null;
+  if (codeAction && (!text.startsWith("/") || web || revoke || rotate)) {
+    const target = (web || revoke || rotate ? argument || selectedStudent : text).trim().toUpperCase();
+    try {
+      let preview: string;
+      let approvedTarget = target;
+      if (codeAction === "room") {
+        approvedTarget = target === "ALL" ? "all" : target;
+        const rooms = await svc.roomCodes();
+        if (approvedTarget !== "all" && !rooms.codes.some(r => r.section === approvedTarget)) throw new Error("Unknown section. Send 12A, 12B, 12C or all.");
+        preview = `Replace room entry code for ${escapeHtml(approvedTarget)}? The old code stops working for NEW exam starts for everyone in the section. Existing attempts are unchanged.`;
+      } else {
+        if (!/^BH-12[ABC]-\d{2,3}$/.test(target)) throw new Error("Send a valid Student ID, for example BH-12A-01.");
+        const student = await svc.findStudent(target);
+        if (!student) throw new Error("Registered student not found.");
+        preview = `${codeAction === "web" ? "Generate a new one-use web permission (30 minutes), replacing any previous unused code" : "Revoke unused code AND current browser permission"} for ${escapeHtml(student.full_name)} (<code>${escapeHtml(target)}</code>)? Login passcode, marks and answers stay unchanged.`;
+      }
+      const approval = await issueBotToken(secret, codeAction, approvedTarget, CONFIRM_MS, now);
+      await svc.save({ state: "admin_confirm", state_data: { ...base, pending: { action: codeAction, target: approvedTarget, approval } } });
+      await svc.reply(preview + "\nConfirm within 2 minutes, or cancel.", confirmKeyboard);
+    } catch (error) { await svc.reply(error instanceof Error ? escapeHtml(error.message) : "Could not prepare code action. No changes were made.", cancelKeyboard); }
     return true;
   }
   const lookup = text === ADMIN_MENU.person || command === "/person";
@@ -168,7 +221,7 @@ export async function handleAdminMessage(user: User, senderId: number | undefine
       if (!person) { await svc.save({ state: "admin_lookup", state_data: base }); await svc.reply("No student or teacher has that ID. Check it and try again.", cancelKeyboard); return true; }
       await svc.save({ state: "admin_person", state_data: { ...base, person: { id, kind: person.kind } } });
       const fields = Object.entries(PERSON_FIELDS).filter(([field]) => person.kind === "teacher" || field !== "subjects");
-      await svc.reply(personText(person), { keyboard: [...fields.map(([, label]) => [{ text: label }]), [{ text: "❌ Cancel" }, { text: ADMIN_MENU.exit }]], resize_keyboard: true });
+      await svc.reply(personText(person), { keyboard: [...fields.map(([, label]) => [{ text: label }]), ...(person.kind === "student" ? [[{ text: ADMIN_MENU.webCode }, { text: "🚫 Revoke Web Access" }]] : []), [{ text: "❌ Cancel" }, { text: ADMIN_MENU.exit }]], resize_keyboard: true });
     } catch { await svc.reply("Could not load details. Try again; no changes were made.", keyboard); }
     return true;
   }

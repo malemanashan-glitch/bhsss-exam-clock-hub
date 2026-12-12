@@ -1,5 +1,7 @@
 # src/lib notes
 
+- Access-code writes use `access-codes.server.ts` from both IT Admin and the verified owner bot; bot approvals are signed for the exact student/section, code replies bypass message logs, and room rotation uses compare-and-set to preserve concurrent changes.
+
 - Telegram person lookup/edit rules live in `telegram-person.ts`; owner-session checks and signed exact-value approvals stay in `telegram-admin.server.ts`, and `admin_bot_edit_person` saves roster/registration corrections atomically with a stale-preview check, preserving IDs, credentials and exam data.
 
 - Mathematics teachers may also upload and view SAT papers (`uploadSubjects`); a paper's `target_stream` comes from the teacher, so a Social Science teacher's SAT reaches only Social Science students.

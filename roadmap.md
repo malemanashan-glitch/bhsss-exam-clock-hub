@@ -1,5 +1,10 @@
 # Roadmap
 
+- [x] Add confirmed Telegram web permissions and room-code controls using shared server helpers
+- [x] Add confirmation to the existing IT Admin code buttons
+- [x] Test code authorization, confirmation and rotation without changing live student data
+- [ ] Publish and test new Telegram code controls from owner account — waiting on owner publication and Telegram access
+
 - [x] Add private Telegram student/teacher ID lookup and confirmed detail editing
 - [x] Test authorization, edit confirmation, cancellation, and unchanged student flows
 - [ ] Publish Telegram lookup/edit updates and check from the owner's Telegram account — waiting on owner publication and Telegram access

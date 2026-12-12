@@ -4,7 +4,7 @@ import { z } from "zod";
 import { teacherStream, canTakeStream, teacherCredentialKey, RESULT_PIN, hashResultPin, uploadSubjects, generateStaffPasscode, teacherBankRemovalError, normalizeTeacherLookup } from "@/lib/admin-rules";
 import { canStartExam, personalDeadline, readmitDeadline, remainingSeconds, DISCONNECT_GRACE_SEC, admittedToRoom, activeBankIds, HELP_COOLDOWN_SEC, helpMessage, shouldTouchSession, mergeAnswers } from "@/lib/exam-timing";
 import { normalizeName, requirePasscode, shouldBlock, shuffle, subjectsFor } from "@/lib/identity";
-import { generateRoomCodes, syncPlan, WEB_BYPASS_HOURS, ROOM_SECTIONS, examEntryCodeAccepted, roomCodeManagementAllowed, examDeviceAllowed, hashWebPermission, permissionCodeActive } from "@/lib/room-rules";
+import { syncPlan, WEB_BYPASS_HOURS, examEntryCodeAccepted, roomCodeManagementAllowed, examDeviceAllowed, hashWebPermission, permissionCodeActive } from "@/lib/room-rules";
 import { requireAdminPin } from "@/lib/identity";
 import { verifyCapability } from "@/lib/admin-capability";
 import { FIGURE_PATH, MAX_GIVEN, MAX_OPTION, MAX_PASSAGE, MAX_TEXT, MAX_PAPER_PAGES, groupByPassage, bankSaveProblem } from "@/lib/paper";
@@ -825,36 +825,14 @@ async function checkStaff(a: z.infer<typeof staffAuth>) {
   else if (a.role === "it-admin") requireAdminPin(a.passcode, process.env["IT_ADMIN_PASSCODE"]);
   else await teacher(a.passcode, a.teacherId);
 }
-async function sectionList() {
-  const sb = await admin();
-  const { data } = await sb.from("school_roster").select("grade,section").eq("kind", "student");
-  const found = new Set((data ?? []).filter((r) => r.section).map((r) => `${r.grade}${r.section}`.toUpperCase()));
-  for (const s of ROOM_SECTIONS) found.add(s);
-  return [...found].sort();
-}
-
-/** Teachers, the Director and IT Admin can view, copy or regenerate the per-section room codes. */
+/** Only IT Admin can view or regenerate the per-section room codes. */
 export const staffRoomCodes = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ auth: staffAuth, regenerate: z.string().regex(/^(all|\d{1,2}[A-Z]{1,2})$/).optional() }).parse(d))
   .handler(async ({ data }) => {
     if (!roomCodeManagementAllowed(data.auth.role)) throw new Error("Room codes are managed by IT Admin only.");
     await checkStaff(data.auth);
-    const sb = await admin();
-    const { data: row } = await sb.from("exam_settings").select("room_codes").eq("id", 1).single();
-    let codes = { ...((row?.room_codes ?? {}) as Record<string, string>) };
-    const sections = await sectionList();
-    const missing = sections.filter((s) => !codes[s]);
-    if (data.regenerate || missing.length) {
-      const targets = data.regenerate === "all" ? sections : data.regenerate ? [data.regenerate] : missing;
-      // Draw until no section shares a code with another.
-      for (let i = 0; i < 20; i++) {
-        const fresh = { ...codes, ...generateRoomCodes(targets) };
-        if (new Set(Object.values(fresh)).size === Object.keys(fresh).length) { codes = fresh; break; }
-      }
-      const { error } = await sb.from("exam_settings").update({ room_codes: codes, updated_at: now() }).eq("id", 1);
-      if (error) throw new Error("Could not save the room codes.");
-    }
-    return { codes: sections.map((s) => ({ section: s, code: codes[s] ?? "" })) };
+    const { manageRoomCodes } = await import("@/lib/access-codes.server");
+    return manageRoomCodes(data.regenerate);
   });
 
 const UNLOCK_FAIL_LIMIT = 5;
@@ -888,16 +866,8 @@ export const adminIssueWebPermission = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ passcode: pass, studentId: z.string().min(3).max(30), revoke: z.boolean().optional() }).parse(d))
   .handler(async ({ data }) => {
     requireAdminPin(data.passcode, process.env["IT_ADMIN_PASSCODE"]);
-    const sb = await admin();
-    const id = data.studentId.toUpperCase();
-    const code = String(100000 + ((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 900000));
-    const expires = new Date(Date.now() + 30 * 60_000).toISOString();
-    const patch = data.revoke ? { web_permission_hash: null, web_permission_expires_at: null, web_bypass_until: null }
-      : { web_permission_hash: await hashWebPermission(id, code), web_permission_expires_at: expires };
-    const { data: st, error } = await sb.from("registered_students").update(patch).eq("student_code", id).select("student_code,full_name").maybeSingle();
-    if (error || !st) throw new Error("Student not found or permission could not be saved.");
-    await sb.from("exam_events").insert({ kind: "web_permission", student_code: id, message: data.revoke ? "IT Admin revoked phone web access" : "IT Admin issued a one-use phone permission code", dismissed_at: now() });
-    return { studentId: id, name: st.full_name, code: data.revoke ? null : code, expires: data.revoke ? null : expires };
+    const { issueWebPermission } = await import("@/lib/access-codes.server");
+    return issueWebPermission(data.studentId, data.revoke);
   });
 
 export const studentUseWebPermission = createServerFn({ method: "POST" })

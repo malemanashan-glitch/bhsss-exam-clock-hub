@@ -14,6 +14,8 @@ export const MENU = {
 
 export const ADMIN_MENU = {
   person: "👤 View / Edit Person",
+  webCode: "🌐 Web & Room Code",
+  roomCodes: "🏫 Room Codes",
   resetPin: "🔑 Reset Passcode",
   unbind: "📱 Clear Device",
   examStatus: "📊 Exam Status",

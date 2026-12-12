@@ -292,7 +292,7 @@ export async function handleUpdate(update: TgUpdate) {
     },
     reply: (message, markup) => send(chatId, message, markup),
     deleteMessage: () => tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id }).catch(() => undefined),
-    privateReply: (message) => tg("sendMessage", { chat_id: chatId, text: message, parse_mode: "HTML", protect_content: true }),
+    privateReply: (message, markup) => tg("sendMessage", { chat_id: chatId, text: message, parse_mode: "HTML", protect_content: true, ...(markup ? { reply_markup: markup } : {}) }),
     findPerson: async (id) => {
       const { data: person, error } = await sb.from("school_roster").select("id,kind,full_name,grade,section,stream,gender,batch,subjects").eq("id", id).maybeSingle();
       if (error) throw new Error("Could not find person.");
@@ -320,6 +320,19 @@ export async function handleUpdate(update: TgUpdate) {
     unbind: async (id) => {
       const { data, error } = await sb.from("registered_students").update({ device_binding_reset_at: new Date().toISOString() }).eq("student_code", id).select("id").maybeSingle();
       if (error || !data) throw new Error("Could not clear device binding.");
+    },
+    roomCodes: async () => {
+      const { readRoomCodes } = await import("@/lib/access-codes.server");
+      const { sections, codes } = await readRoomCodes();
+      return { codes: sections.map(section => ({ section, code: codes[section] ?? "" })) };
+    },
+    rotateRoom: async (section) => {
+      const { manageRoomCodes } = await import("@/lib/access-codes.server");
+      return manageRoomCodes(section);
+    },
+    webPermission: async (id, revoke) => {
+      const { issueWebPermission } = await import("@/lib/access-codes.server");
+      return issueWebPermission(id, revoke);
     },
     status: adminExamStatus,
     broadcast: (message) => manualBroadcast("all", message),

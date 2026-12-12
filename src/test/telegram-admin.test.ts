@@ -76,6 +76,9 @@ function fixture(chatId = OWNER) {
     findPerson: vi.fn(async id => ({ id, kind: id.startsWith("T-") ? "teacher" : "student", full_name: "Test Person", grade: "12", section: "A", stream: "Natural Science", gender: "M", batch: "2026/27", subjects: id.startsWith("T-") ? ["Mathematics"] : [], registration: "Not registered" } as BotPerson)),
     editPerson: vi.fn(async () => undefined),
     resetPin: vi.fn(async () => "654321"), unbind: vi.fn(async () => undefined),
+    roomCodes: vi.fn(async () => ({ codes: [{ section: "12A", code: "1234" }, { section: "12B", code: "2345" }] })),
+    rotateRoom: vi.fn(async () => ({ codes: [{ section: "12A", code: "4567" }] })),
+    webPermission: vi.fn(async (id, revoke) => ({ studentId: id, name: "Test Student", code: revoke ? null : "123456", expires: revoke ? null : "2026-12-12T09:30:00Z" })),
     status: vi.fn(async () => "LIVE · Practice mode"), broadcast: vi.fn(async () => ({ sent: 10, failed: 1 })),
   };
   const step = (text: string, now = NOW) => handleAdminMessage({ ...user }, chatId, text, SECRET, svc, now);
@@ -273,4 +276,53 @@ describe("Telegram editable detail rules", () => {
     expect(() => editValue("student", "full_name", "A")).toThrow();
     expect(() => parsePersonEdit(JSON.stringify({ id: "BH-12A-01", kind: "student", field: "results_pin_hash", before: "", value: "test" }))).toThrow();
   });
+});
+
+
+describe("Telegram access codes", () => {
+  it("requires owner authorization before reading or changing codes", async () => {
+    for (const id of [999, OWNER]) {
+      const f = fixture(id);
+      await f.step("/webcode BH-12A-01"); await f.step("/roomcodes"); await f.step("/rotateroom 12A");
+      expect(f.svc.roomCodes).not.toHaveBeenCalled(); expect(f.svc.webPermission).not.toHaveBeenCalled(); expect(f.svc.rotateRoom).not.toHaveBeenCalled();
+    }
+  });
+  it("requires confirmation before generating and never logs the code in ordinary replies", async () => {
+    const f = fixture(); await f.login(); await f.step(ADMIN_MENU.webCode); await f.step("BH-12A-01");
+    expect(f.svc.webPermission).not.toHaveBeenCalled();
+    await f.step("✅ Confirm");
+    expect(f.svc.webPermission).toHaveBeenCalledWith("BH-12A-01", false);
+    expect(f.svc.privateReply).toHaveBeenCalledWith(expect.stringContaining("123456"), expect.anything());
+    expect(JSON.stringify(vi.mocked(f.svc.reply).mock.calls)).not.toContain("123456");
+    await f.step("✅ Confirm"); expect(f.svc.webPermission).toHaveBeenCalledTimes(1);
+  });
+  it("cancel and expired approval never generate or rotate", async () => {
+    const f = fixture(); await f.login(); await f.step("/webcode BH-12A-01"); await f.step("❌ Cancel"); await f.step("✅ Confirm");
+    expect(f.svc.webPermission).not.toHaveBeenCalled();
+    await f.step("/rotateroom 12A"); await f.step("✅ Confirm", NOW + 2 * 60_000);
+    expect(f.svc.rotateRoom).not.toHaveBeenCalled();
+  });
+  it("shows room codes read-only privately and rotates only after confirmation", async () => {
+    const f = fixture(); await f.login(); await f.step("/roomcodes");
+    expect(f.svc.privateReply).toHaveBeenCalledWith(expect.stringContaining("1234"), expect.anything());
+    expect(f.svc.rotateRoom).not.toHaveBeenCalled();
+    await f.step("/rotateroom 12A"); expect(f.svc.rotateRoom).not.toHaveBeenCalled();
+    await f.step("✅ Confirm"); expect(f.svc.rotateRoom).toHaveBeenCalledWith("12A");
+  });
+  it("revokes only after confirmation and works from student lookup", async () => {
+    const f = fixture(); await f.login(); await f.step("BH-12A-01"); await f.step("🚫 Revoke Web Access");
+    expect(f.svc.webPermission).not.toHaveBeenCalled(); await f.step("✅ Confirm");
+    expect(f.svc.webPermission).toHaveBeenCalledWith("BH-12A-01", true);
+  });
+  it("rejects invalid students and unknown sections without changing codes", async () => {
+    const f = fixture(); await f.login(); await f.step("/webcode T-NAT-01"); await f.step("/rotateroom 99Z");
+    expect(f.svc.webPermission).not.toHaveBeenCalled(); expect(f.svc.rotateRoom).not.toHaveBeenCalled();
+  });
+});
+
+it("regeneration shortcut keeps the selected student and still requires confirmation", async () => {
+  const f = fixture(); await f.login(); await f.step("/webcode BH-12A-01"); await f.step("✅ Confirm");
+  await f.step("🔄 Generate New Code"); expect(f.svc.webPermission).toHaveBeenCalledTimes(1);
+  await f.step("✅ Confirm"); expect(f.svc.webPermission).toHaveBeenCalledTimes(2);
+  expect(f.svc.webPermission).toHaveBeenLastCalledWith("BH-12A-01", false);
 });
